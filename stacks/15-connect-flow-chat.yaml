@@ -1,0 +1,64 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 15 — Contact Flow: Inbound Chat (set queue → transfer)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  BasicQueueArn:
+    Type: String
+  LambdaFunctionArn:
+    Type: String
+
+Resources:
+
+  InboundChatContactFlow:
+    Type: AWS::Connect::ContactFlow
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: InboundChatFlow
+      Type: CONTACT_FLOW
+      Description: Inbound chat — set queue, transfer
+      Content: !Sub
+        - |
+          {
+            "Version": "2019-10-30",
+            "StartAction": "SetQueue",
+            "Actions": [
+              {
+                "Identifier": "SetQueue",
+                "Type": "UpdateContactTargetQueue",
+                "Parameters": {
+                  "QueueId": "${QueueArn}"
+                },
+                "Transitions": {
+                  "NextAction": "Transfer",
+                  "Errors": [{ "NextAction": "End", "ErrorType": "NoMatchingError" }],
+                  "Conditions": []
+                }
+              },
+              {
+                "Identifier": "Transfer",
+                "Type": "TransferContactToQueue",
+                "Transitions": {
+                  "NextAction": "End",
+                  "Errors": [
+                    { "NextAction": "End", "ErrorType": "QueueAtCapacity" },
+                    { "NextAction": "End", "ErrorType": "NoMatchingError" }
+                  ],
+                  "Conditions": []
+                }
+              },
+              {
+                "Identifier": "End",
+                "Type": "DisconnectParticipant",
+                "Transitions": {}
+              }
+            ]
+          }
+        - QueueArn: !Ref BasicQueueArn
+
+Outputs:
+  ContactFlowArn:
+    Value: !GetAtt InboundChatContactFlow.ContactFlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-ContactFlowArn"

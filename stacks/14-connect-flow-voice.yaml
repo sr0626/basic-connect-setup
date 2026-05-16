@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 14 — Contact Flow: Inbound Voice (greeting → set queue → transfer)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  BasicQueueArn:
+    Type: String
+  LambdaFunctionArn:
+    Type: String
+
+Resources:
+
+  InboundVoiceContactFlow:
+    Type: AWS::Connect::ContactFlow
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: InboundVoiceFlow
+      Type: CONTACT_FLOW
+      Description: Inbound voice — greet, set queue, transfer
+      Content: !Sub
+        - |
+          {
+            "Version": "2019-10-30",
+            "StartAction": "Greet",
+            "Actions": [
+              {
+                "Identifier": "Greet",
+                "Type": "MessageParticipant",
+                "Parameters": {
+                  "Text": "Thank you for calling. Please hold while we connect you."
+                },
+                "Transitions": {
+                  "NextAction": "SetQueue",
+                  "Errors": [{ "NextAction": "SetQueue", "ErrorType": "NoMatchingError" }],
+                  "Conditions": []
+                }
+              },
+              {
+                "Identifier": "SetQueue",
+                "Type": "UpdateContactTargetQueue",
+                "Parameters": {
+                  "QueueId": "${QueueArn}"
+                },
+                "Transitions": {
+                  "NextAction": "Transfer",
+                  "Errors": [{ "NextAction": "End", "ErrorType": "NoMatchingError" }],
+                  "Conditions": []
+                }
+              },
+              {
+                "Identifier": "Transfer",
+                "Type": "TransferContactToQueue",
+                "Transitions": {
+                  "NextAction": "End",
+                  "Errors": [
+                    { "NextAction": "End", "ErrorType": "QueueAtCapacity" },
+                    { "NextAction": "End", "ErrorType": "NoMatchingError" }
+                  ],
+                  "Conditions": []
+                }
+              },
+              {
+                "Identifier": "End",
+                "Type": "DisconnectParticipant",
+                "Transitions": {}
+              }
+            ]
+          }
+        - QueueArn: !Ref BasicQueueArn
+
+Outputs:
+  ContactFlowArn:
+    Value: !GetAtt InboundVoiceContactFlow.ContactFlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-ContactFlowArn"

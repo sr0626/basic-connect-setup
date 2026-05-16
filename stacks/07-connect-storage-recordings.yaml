@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 07 — Connect InstanceStorageConfig: CALL_RECORDINGS → S3 + bucket policy"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  RecordingsBucketName:
+    Type: String
+  RecordingsBucketArn:
+    Type: String
+
+Resources:
+
+  CallRecordingsStorageConfig:
+    Type: AWS::Connect::InstanceStorageConfig
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      ResourceType: CALL_RECORDINGS
+      StorageType: S3
+      S3Config:
+        BucketName: !Ref RecordingsBucketName
+        BucketPrefix: call-recordings
+
+  # Bucket policy lives here (not in stack 01) so it can reference the Connect
+  # instance ARN in SourceArn — stack 01 deploys before the instance exists.
+  CallRecordingsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RecordingsBucketName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowConnectPutRecordings
+            Effect: Allow
+            Principal:
+              Service: connect.amazonaws.com
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:GetBucketLocation
+            Resource:
+              - !Ref RecordingsBucketArn
+              - !Sub "${RecordingsBucketArn}/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Ref ConnectInstanceArn
+          - Sid: DenyNonSSL
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !Ref RecordingsBucketArn
+              - !Sub "${RecordingsBucketArn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false

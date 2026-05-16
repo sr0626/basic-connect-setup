@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 16 — Contact Flow: Outbound Whisper (agent notification before outbound connects)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+
+Resources:
+
+  OutboundWhisperFlow:
+    Type: AWS::Connect::ContactFlow
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: OutboundWhisperFlow
+      Type: OUTBOUND_WHISPER
+      Description: Brief agent notification played before outbound call connects
+      Content: |
+        {
+          "Version": "2019-10-30",
+          "StartAction": "AgentWhisper",
+          "Actions": [
+            {
+              "Identifier": "AgentWhisper",
+              "Type": "MessageParticipant",
+              "Transitions": {
+                "NextAction": "Disconnect",
+                "Errors": [],
+                "Conditions": []
+              },
+              "Parameters": {
+                "Prompt": {
+                  "Text": "You are now connected to an outbound call.",
+                  "TextToSpeechType": "text"
+                }
+              }
+            },
+            {
+              "Identifier": "Disconnect",
+              "Type": "DisconnectParticipant",
+              "Transitions": {},
+              "Parameters": {}
+            }
+          ]
+        }
+
+Outputs:
+  ContactFlowArn:
+    Value: !GetAtt OutboundWhisperFlow.ContactFlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-ContactFlowArn"

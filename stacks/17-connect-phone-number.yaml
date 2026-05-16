@@ -1,0 +1,34 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 17 — Connect PhoneNumber (DID, claimed and associated with the instance)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  CountryCode:
+    Type: String
+    Default: US
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  ConnectPhoneNumber:
+    Type: AWS::Connect::PhoneNumber
+    Properties:
+      TargetArn: !Ref ConnectInstanceArn
+      Type: DID
+      CountryCode: !Ref CountryCode
+      Description: !Sub "Main inbound number for ${InstanceAlias}"
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  PhoneNumberAddress:
+    Value: !GetAtt ConnectPhoneNumber.Address
+    Export:
+      Name: !Sub "${AWS::StackName}-PhoneNumber"
+  PhoneNumberArn:
+    Value: !Ref ConnectPhoneNumber
+    Export:
+      Name: !Sub "${AWS::StackName}-PhoneNumberArn"

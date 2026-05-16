@@ -1,0 +1,52 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 13 — Connect RoutingProfile (Voice ×1, Chat ×3, Task ×5)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  BasicQueueArn:
+    Type: String
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  BasicRoutingProfile:
+    Type: AWS::Connect::RoutingProfile
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: !Sub "${InstanceAlias}-routing-profile"
+      Description: Handles voice (×1), chat (×3), and tasks (×5) concurrently
+      DefaultOutboundQueueArn: !Ref BasicQueueArn
+      MediaConcurrencies:
+        - Channel: VOICE
+          Concurrency: 1
+        - Channel: CHAT
+          Concurrency: 3
+        - Channel: TASK
+          Concurrency: 5
+      QueueConfigs:
+        - QueueReference:
+            QueueArn: !Ref BasicQueueArn
+            Channel: VOICE
+          Priority: 1
+          Delay: 0
+        - QueueReference:
+            QueueArn: !Ref BasicQueueArn
+            Channel: CHAT
+          Priority: 1
+          Delay: 0
+        - QueueReference:
+            QueueArn: !Ref BasicQueueArn
+            Channel: TASK
+          Priority: 1
+          Delay: 0
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  RoutingProfileArn:
+    Value: !GetAtt BasicRoutingProfile.RoutingProfileArn
+    Export:
+      Name: !Sub "${AWS::StackName}-RoutingProfileArn"

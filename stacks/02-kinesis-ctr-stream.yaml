@@ -1,0 +1,36 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 02 — Kinesis Data Stream for Contact Trace Records (CTRs)"
+
+Parameters:
+  InstanceAlias:
+    Type: String
+  ShardCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+
+Resources:
+
+  CTRKinesisStream:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      Name: !Sub "${InstanceAlias}-ctr-stream"
+      ShardCount: !Ref ShardCount
+      StreamEncryption:
+        EncryptionType: KMS
+        KeyId: alias/aws/kinesis
+      Tags:
+        - Key: Purpose
+          Value: ContactTraceRecords
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  StreamArn:
+    Value: !GetAtt CTRKinesisStream.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-StreamArn"
+  StreamName:
+    Value: !Ref CTRKinesisStream
+    Export:
+      Name: !Sub "${AWS::StackName}-StreamName"

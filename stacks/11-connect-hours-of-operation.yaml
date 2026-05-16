@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 11 — Connect HoursOfOperation: 24 × 7, all days, UTC"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+
+Resources:
+
+  HoursOfOperation24x7:
+    Type: AWS::Connect::HoursOfOperation
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: 24x7-UTC
+      Description: Open 24 hours a day, 7 days a week (UTC)
+      TimeZone: UTC
+      # Connect's maximum EndTime is 23:59 — there is no 24:00 value.
+      # The resulting 1-minute gap at midnight is a platform limitation, not a bug.
+      Config:
+        - Day: MONDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: TUESDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: WEDNESDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: THURSDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: FRIDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: SATURDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+        - Day: SUNDAY
+          StartTime: { Hours: 0, Minutes: 0 }
+          EndTime: { Hours: 23, Minutes: 59 }
+
+Outputs:
+  HoursOfOperationArn:
+    Value: !GetAtt HoursOfOperation24x7.HoursOfOperationArn
+    Export:
+      Name: !Sub "${AWS::StackName}-HoursOfOperationArn"

@@ -1,0 +1,32 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 06 — Amazon Connect instance (Connect-managed users, all channels, flow logs)"
+
+Parameters:
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  ConnectInstance:
+    Type: AWS::Connect::Instance
+    Properties:
+      IdentityManagementType: CONNECT_MANAGED
+      InstanceAlias: !Ref InstanceAlias
+      Attributes:
+        InboundCalls: true
+        OutboundCalls: true
+        ContactflowLogs: true        # → CloudWatch Logs
+        ContactLens: false
+        AutoResolveBestVoices: true
+        UseCustomTTSVoices: false
+        EarlyMedia: true
+
+Outputs:
+  InstanceArn:
+    Value: !GetAtt ConnectInstance.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-InstanceArn"
+  InstanceId:
+    Value: !GetAtt ConnectInstance.Id
+    Export:
+      Name: !Sub "${AWS::StackName}-InstanceId"

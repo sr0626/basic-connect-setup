@@ -1,0 +1,36 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 03 — Kinesis Data Stream for Agent Events"
+
+Parameters:
+  InstanceAlias:
+    Type: String
+  ShardCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+
+Resources:
+
+  AgentEventsKinesisStream:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      Name: !Sub "${InstanceAlias}-agent-events-stream"
+      ShardCount: !Ref ShardCount
+      StreamEncryption:
+        EncryptionType: KMS
+        KeyId: alias/aws/kinesis
+      Tags:
+        - Key: Purpose
+          Value: AgentEvents
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  StreamArn:
+    Value: !GetAtt AgentEventsKinesisStream.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-StreamArn"
+  StreamName:
+    Value: !Ref AgentEventsKinesisStream
+    Export:
+      Name: !Sub "${AWS::StackName}-StreamName"

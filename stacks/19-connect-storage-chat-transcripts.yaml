@@ -1,0 +1,55 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 19 — Connect InstanceStorageConfig: CHAT_TRANSCRIPTS → S3 + bucket policy"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  TranscriptsBucketName:
+    Type: String
+  TranscriptsBucketArn:
+    Type: String
+
+Resources:
+
+  ChatTranscriptsStorageConfig:
+    Type: AWS::Connect::InstanceStorageConfig
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      ResourceType: CHAT_TRANSCRIPTS
+      StorageType: S3
+      S3Config:
+        BucketName: !Ref TranscriptsBucketName
+        BucketPrefix: chat-transcripts
+
+  ChatTranscriptsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TranscriptsBucketName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowConnectPutTranscripts
+            Effect: Allow
+            Principal:
+              Service: connect.amazonaws.com
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:GetBucketLocation
+            Resource:
+              - !Ref TranscriptsBucketArn
+              - !Sub "${TranscriptsBucketArn}/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Ref ConnectInstanceArn
+          - Sid: DenyNonSSL
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !Ref TranscriptsBucketArn
+              - !Sub "${TranscriptsBucketArn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false

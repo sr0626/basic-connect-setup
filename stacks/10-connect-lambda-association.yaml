@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 10 — Associates the Lambda function with the Connect instance"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  LambdaFunctionArn:
+    Type: String
+
+Resources:
+
+  ConnectLambdaAssociation:
+    Type: AWS::Connect::IntegrationAssociation
+    Properties:
+      InstanceId: !Ref ConnectInstanceArn
+      IntegrationType: LAMBDA_FUNCTION
+      IntegrationArn: !Ref LambdaFunctionArn
+
+  # Permission lives here (not in stack 05) so SourceArn can restrict to this
+  # specific Connect instance — the instance ARN is unavailable when stack 05
+  # deploys (Lambda must exist before the Connect instance is created).
+  LambdaConnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionArn
+      Action: lambda:InvokeFunction
+      Principal: connect.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Ref ConnectInstanceArn

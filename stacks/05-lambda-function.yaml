@@ -1,0 +1,78 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 05 — Lambda function (Python 3.12) + Connect invoke permission"
+
+Parameters:
+  LambdaFunctionName:
+    Type: String
+  LambdaExecutionRoleArn:
+    Type: String
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  ConnectLambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref LambdaFunctionName
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 8
+      MemorySize: 128
+      Description: "Amazon Connect integration Lambda — add your business logic here"
+      Code:
+        ZipFile: |
+          import json
+          import logging
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          def handler(event, context):
+              """
+              Invoked from Amazon Connect contact flows.
+
+              Event shape:
+              {
+                "Details": {
+                  "ContactData": { ... },   # channel, queue, attributes, etc.
+                  "Parameters": { ... }     # key-value pairs from the flow block
+                },
+                "Name": "ContactFlowEvent"
+              }
+
+              Return a flat dict of strings — Connect maps them as contact attributes.
+              """
+              logger.info("Connect event: %s", json.dumps(event))
+
+              contact_data = event.get("Details", {}).get("ContactData", {})
+              parameters   = event.get("Details", {}).get("Parameters", {})
+
+              contact_id = contact_data.get("ContactId", "unknown")
+              channel    = contact_data.get("Channel", "unknown")
+
+              logger.info("ContactId=%s  Channel=%s", contact_id, channel)
+
+              # ── Add your business logic here ──────────────────────────────
+              # Examples: CRM lookup, DynamoDB read, queue-priority override
+              # ─────────────────────────────────────────────────────────────
+
+              return {
+                  "LambdaResult": "Success",
+                  "ContactId": contact_id,
+                  "Channel": channel,
+              }
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  FunctionArn:
+    Value: !GetAtt ConnectLambdaFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-FunctionArn"
+  FunctionName:
+    Value: !Ref ConnectLambdaFunction
+    Export:
+      Name: !Sub "${AWS::StackName}-FunctionName"

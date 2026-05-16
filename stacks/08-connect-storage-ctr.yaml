@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 08 — Connect InstanceStorageConfig: CONTACT_TRACE_RECORDS → Kinesis"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  CTRStreamArn:
+    Type: String
+
+Resources:
+
+  CTRStreamingConfig:
+    Type: AWS::Connect::InstanceStorageConfig
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      ResourceType: CONTACT_TRACE_RECORDS
+      StorageType: KINESIS_STREAM
+      KinesisStreamConfig:
+        StreamArn: !Ref CTRStreamArn

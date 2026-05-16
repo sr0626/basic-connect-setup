@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/backup)",
+      "Bash(cp /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/deploy.sh /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/backup/deploy.sh)",
+      "Bash(cp /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/teardown.sh /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/backup/teardown.sh)",
+      "Bash(cp /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/validate.sh /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/backup/validate.sh)",
+      "Bash(chmod +x /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/deploy.sh /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/teardown.sh /Users/sateesh/D-Drive/MyProjects/aws-poc/cft/basic-connect-setup/scripts/validate.sh)",
+      "Bash(aws cloudformation *)",
+      "Bash(aws s3api *)",
+      "Bash(aws connect *)",
+      "Bash(bash scripts/deploy.sh)"
+    ]
+  }
+}

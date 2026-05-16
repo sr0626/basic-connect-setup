@@ -1,0 +1,34 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 12 — Connect Queue (all channels)"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  HoursOfOperationArn:
+    Type: String
+  # OutboundWhisperFlowArn:    # disabled — outbound not in scope yet
+  #   Type: String
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  BasicQueue:
+    Type: AWS::Connect::Queue
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: !Sub "${InstanceAlias}-inbound-queue"
+      Description: Inbound queue for voice and chat
+      HoursOfOperationArn: !Ref HoursOfOperationArn
+      MaxContacts: 50
+      # OutboundCallerConfig:          # disabled — outbound not in scope yet
+      #   OutboundFlowArn: !Ref OutboundWhisperFlowArn
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+Outputs:
+  QueueArn:
+    Value: !GetAtt BasicQueue.QueueArn
+    Export:
+      Name: !Sub "${AWS::StackName}-QueueArn"

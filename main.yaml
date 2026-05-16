@@ -1,0 +1,367 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Amazon Connect – ROOT stack. Orchestrates all nested stacks (one per resource).
+  Deploy via scripts/deploy.sh or the VS Code tasks defined in .vscode/tasks.json.
+
+# ──────────────────────────────────────────────────────────────────────────────
+Parameters:
+# ──────────────────────────────────────────────────────────────────────────────
+
+  InstanceAlias:
+    Type: String
+    Description: Globally-unique Connect instance alias (lowercase, hyphens ok)
+    AllowedPattern: "^[a-z0-9-]{1,45}$"
+
+  PhoneNumberCountryCode:
+    Type: String
+    Default: US
+    Description: ISO country code for the claimed DID (e.g. US, GB, AU)
+
+  LambdaFunctionName:
+    Type: String
+    Default: connect-integration-lambda
+
+  CTRShardCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+
+  AgentEventsShardCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+
+  TemplatesBucket:
+    Type: String
+    Description: S3 bucket where nested templates were uploaded by the deploy script
+
+  ClaimPhoneNumber:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to true to claim a phone number (requires available numbers in the region)
+
+  EnableCallRecordings:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to true to create the call-recordings S3 bucket and wire it to the Connect instance
+
+  EnableChatTranscripts:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to true to create the chat-transcripts S3 bucket and wire it to the Connect instance
+
+  EnableDataStreaming:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to true to create Kinesis streams and wire them to the Connect instance
+
+# ──────────────────────────────────────────────────────────────────────────────
+Conditions:
+# ──────────────────────────────────────────────────────────────────────────────
+
+  ShouldClaimPhoneNumber:    !Equals [!Ref ClaimPhoneNumber, "true"]
+  ShouldEnableCallRecordings: !Equals [!Ref EnableCallRecordings, "true"]
+  ShouldEnableChatTranscripts: !Equals [!Ref EnableChatTranscripts, "true"]
+  ShouldEnableDataStreaming: !Equals [!Ref EnableDataStreaming, "true"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+Resources:
+# ──────────────────────────────────────────────────────────────────────────────
+
+  # 01 ── S3 Call-Recordings Bucket ───────────────────────────────────────────
+  S3CallRecordings:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableCallRecordings
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/01-s3-call-recordings.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 02 ── Kinesis CTR Stream ───────────────────────────────────────────────────
+  KinesisCTR:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableDataStreaming
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/02-kinesis-ctr-stream.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+        ShardCount: !Ref CTRShardCount
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 03 ── Kinesis Agent Events Stream ─────────────────────────────────────────
+  KinesisAgentEvents:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableDataStreaming
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/03-kinesis-agent-events-stream.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+        ShardCount: !Ref AgentEventsShardCount
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 04 ── IAM Role for Lambda ──────────────────────────────────────────────────
+  IAMLambdaRole:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/04-iam-lambda-role.yaml"
+      Parameters:
+        LambdaFunctionName: !Ref LambdaFunctionName
+        InstanceAlias: !Ref InstanceAlias
+
+  # 05 ── Lambda Function ──────────────────────────────────────────────────────
+  LambdaFunction:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: IAMLambdaRole
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/05-lambda-function.yaml"
+      Parameters:
+        LambdaFunctionName: !Ref LambdaFunctionName
+        LambdaExecutionRoleArn: !GetAtt IAMLambdaRole.Outputs.RoleArn
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 06 ── Amazon Connect Instance ──────────────────────────────────────────────
+  ConnectInstance:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/06-connect-instance.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+
+  # 07 ── Connect Storage – Call Recordings ────────────────────────────────────
+  ConnectStorageRecordings:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableCallRecordings
+    DependsOn:
+      - ConnectInstance
+      - S3CallRecordings
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/07-connect-storage-recordings.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        RecordingsBucketName: !GetAtt S3CallRecordings.Outputs.BucketName
+        RecordingsBucketArn: !GetAtt S3CallRecordings.Outputs.BucketArn
+
+  # 08 ── Connect Storage – CTR Kinesis ────────────────────────────────────────
+  ConnectStorageCTR:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableDataStreaming
+    DependsOn:
+      - ConnectInstance
+      - KinesisCTR
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/08-connect-storage-ctr.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        CTRStreamArn: !GetAtt KinesisCTR.Outputs.StreamArn
+
+  # 09 ── Connect Storage – Agent Events Kinesis ───────────────────────────────
+  ConnectStorageAgentEvents:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableDataStreaming
+    DependsOn:
+      - ConnectInstance
+      - KinesisAgentEvents
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/09-connect-storage-agent-events.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        AgentEventsStreamArn: !GetAtt KinesisAgentEvents.Outputs.StreamArn
+
+  # 10 ── Connect Lambda Association ───────────────────────────────────────────
+  ConnectLambdaAssociation:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ConnectInstance
+      - LambdaFunction
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/10-connect-lambda-association.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        LambdaFunctionArn: !GetAtt LambdaFunction.Outputs.FunctionArn
+
+  # 11 ── Connect Hours of Operation ───────────────────────────────────────────
+  ConnectHoursOfOperation:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: ConnectInstance
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/11-connect-hours-of-operation.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+
+  # 16 ── Contact Flow – Outbound Whisper (disabled — focus on inbound first) ────
+  # ContactFlowOutboundWhisper:
+  #   Type: AWS::CloudFormation::Stack
+  #   DependsOn: ConnectInstance
+  #   Properties:
+  #     TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/16-connect-flow-outbound-whisper.yaml"
+  #     Parameters:
+  #       ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+
+  # 12 ── Connect Queue ────────────────────────────────────────────────────────
+  ConnectQueue:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ConnectHoursOfOperation
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/12-connect-queue.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        HoursOfOperationArn: !GetAtt ConnectHoursOfOperation.Outputs.HoursOfOperationArn
+        InstanceAlias: !Ref InstanceAlias
+
+  # 13 ── Connect Routing Profile ──────────────────────────────────────────────
+  ConnectRoutingProfile:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: ConnectQueue
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/13-connect-routing-profile.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        BasicQueueArn: !GetAtt ConnectQueue.Outputs.QueueArn
+        InstanceAlias: !Ref InstanceAlias
+
+  # 14 ── Contact Flow – Inbound Voice ─────────────────────────────────────────
+  ContactFlowVoice:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ConnectLambdaAssociation
+      - ConnectQueue
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/14-connect-flow-voice.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        BasicQueueArn: !GetAtt ConnectQueue.Outputs.QueueArn
+        LambdaFunctionArn: !GetAtt LambdaFunction.Outputs.FunctionArn
+
+  # 15 ── Contact Flow – Inbound Chat ──────────────────────────────────────────
+  ContactFlowChat:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ConnectLambdaAssociation
+      - ConnectQueue
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/15-connect-flow-chat.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        BasicQueueArn: !GetAtt ConnectQueue.Outputs.QueueArn
+        LambdaFunctionArn: !GetAtt LambdaFunction.Outputs.FunctionArn
+
+  # 17 ── Connect Phone Number (optional — requires available numbers in region) ─
+  ConnectPhoneNumber:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldClaimPhoneNumber
+    DependsOn: ConnectInstance
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/17-connect-phone-number.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        CountryCode: !Ref PhoneNumberCountryCode
+        InstanceAlias: !Ref InstanceAlias
+
+  # 18 ── S3 Chat-Transcripts Bucket ──────────────────────────────────────────
+  S3ChatTranscripts:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableChatTranscripts
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/18-s3-chat-transcripts.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 19 ── Connect Storage – Chat Transcripts ──────────────────────────────────
+  ConnectStorageChatTranscripts:
+    Type: AWS::CloudFormation::Stack
+    Condition: ShouldEnableChatTranscripts
+    DependsOn:
+      - ConnectInstance
+      - S3ChatTranscripts
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/19-connect-storage-chat-transcripts.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        TranscriptsBucketName: !GetAtt S3ChatTranscripts.Outputs.BucketName
+        TranscriptsBucketArn: !GetAtt S3ChatTranscripts.Outputs.BucketArn
+
+# ──────────────────────────────────────────────────────────────────────────────
+Outputs:
+# ──────────────────────────────────────────────────────────────────────────────
+
+  ConnectInstanceArn:
+    Value: !GetAtt ConnectInstance.Outputs.InstanceArn
+    Export:
+      Name: !Sub "${AWS::StackName}-ConnectInstanceArn"
+
+  ConnectInstanceId:
+    Value: !GetAtt ConnectInstance.Outputs.InstanceId
+    Export:
+      Name: !Sub "${AWS::StackName}-ConnectInstanceId"
+
+  ConnectConsoleUrl:
+    Value: !Sub "https://${InstanceAlias}.my.connect.aws"
+
+  PhoneNumber:
+    Condition: ShouldClaimPhoneNumber
+    Value: !GetAtt ConnectPhoneNumber.Outputs.PhoneNumberAddress
+    Export:
+      Name: !Sub "${AWS::StackName}-PhoneNumber"
+
+  PhoneNumberArn:
+    Condition: ShouldClaimPhoneNumber
+    Value: !GetAtt ConnectPhoneNumber.Outputs.PhoneNumberArn
+    Export:
+      Name: !Sub "${AWS::StackName}-PhoneNumberArn"
+
+  CTRStreamArn:
+    Condition: ShouldEnableDataStreaming
+    Value: !GetAtt KinesisCTR.Outputs.StreamArn
+    Export:
+      Name: !Sub "${AWS::StackName}-CTRStreamArn"
+
+  AgentEventsStreamArn:
+    Condition: ShouldEnableDataStreaming
+    Value: !GetAtt KinesisAgentEvents.Outputs.StreamArn
+    Export:
+      Name: !Sub "${AWS::StackName}-AgentEventsStreamArn"
+
+  CallRecordingsBucket:
+    Condition: ShouldEnableCallRecordings
+    Value: !GetAtt S3CallRecordings.Outputs.BucketName
+    Export:
+      Name: !Sub "${AWS::StackName}-CallRecordingsBucket"
+
+  ChatTranscriptsBucket:
+    Condition: ShouldEnableChatTranscripts
+    Value: !GetAtt S3ChatTranscripts.Outputs.BucketName
+    Export:
+      Name: !Sub "${AWS::StackName}-ChatTranscriptsBucket"
+
+  LambdaFunctionArn:
+    Value: !GetAtt LambdaFunction.Outputs.FunctionArn
+    Export:
+      Name: !Sub "${AWS::StackName}-LambdaArn"
+
+  InboundVoiceFlowArn:
+    Value: !GetAtt ContactFlowVoice.Outputs.ContactFlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-InboundVoiceFlowArn"
+
+  InboundChatFlowArn:
+    Value: !GetAtt ContactFlowChat.Outputs.ContactFlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-InboundChatFlowArn"

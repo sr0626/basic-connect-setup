@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 09 — Connect InstanceStorageConfig: AGENT_EVENTS → Kinesis"
+
+Parameters:
+  ConnectInstanceArn:
+    Type: String
+  AgentEventsStreamArn:
+    Type: String
+
+Resources:
+
+  AgentEventsStreamingConfig:
+    Type: AWS::Connect::InstanceStorageConfig
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      ResourceType: AGENT_EVENTS
+      StorageType: KINESIS_STREAM
+      KinesisStreamConfig:
+        StreamArn: !Ref AgentEventsStreamArn
