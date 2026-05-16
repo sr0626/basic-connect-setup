@@ -9,8 +9,8 @@ Resources:
 
   CallRecordingsBucket:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
     Properties:
       BucketName: !Sub "${InstanceAlias}-call-recordings-${AWS::AccountId}"
       BucketEncryption:
