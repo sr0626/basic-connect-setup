@@ -21,6 +21,9 @@ CLAIM_PHONE_NUMBER=false                # Set to true only if numbers are availa
 ENABLE_CALL_RECORDINGS=false            # Set to true to create call-recordings S3 bucket
 ENABLE_CHAT_TRANSCRIPTS=false           # Set to true to create chat-transcripts S3 bucket
 ENABLE_DATA_STREAMING=false             # Set to true to create Kinesis streams (CTR + Agent Events)
+TRANSFER_DEST1_NAME="Operations"        # Display name for SEEN transfer destination 1
+TRANSFER_DEST2_NAME="Emergency"         # Display name for SEEN transfer destination 2
+TRANSFER_DEST3_NAME="Administration"    # Display name for SEEN transfer destination 3
 # ── END CONFIG ─────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,10 +94,17 @@ success "Templates uploaded"
 # ── Dry run — create changeset only ──────────────────────────────────────────
 if [[ "${DRY_RUN}" == "true" ]]; then
   CHANGESET_NAME="dry-run-$(date +%s)"
-  if ${AWS} cloudformation describe-stacks --stack-name "${STACK_NAME}" &>/dev/null; then
-    CS_TYPE="UPDATE"
-  else
+  DRY_STACK_STATUS=$(${AWS} cloudformation describe-stacks \
+    --stack-name "${STACK_NAME}" \
+    --query "Stacks[0].StackStatus" \
+    --output text 2>/dev/null || echo "DOES_NOT_EXIST")
+  if [[ "${DRY_STACK_STATUS}" == "DOES_NOT_EXIST" || "${DRY_STACK_STATUS}" == "ROLLBACK_COMPLETE" ]]; then
+    if [[ "${DRY_STACK_STATUS}" == "ROLLBACK_COMPLETE" ]]; then
+      warn "Stack is in ROLLBACK_COMPLETE — dry run will show a CREATE (delete the stack first to actually deploy)"
+    fi
     CS_TYPE="CREATE"
+  else
+    CS_TYPE="UPDATE"
   fi
   info "Dry run: creating ${CS_TYPE} changeset '${CHANGESET_NAME}'..."
   ${AWS} cloudformation create-change-set \
@@ -112,7 +122,10 @@ if [[ "${DRY_RUN}" == "true" ]]; then
       ParameterKey=TemplatesBucket,ParameterValue="${TEMPLATES_BUCKET}" \
       ParameterKey=EnableCallRecordings,ParameterValue="${ENABLE_CALL_RECORDINGS}" \
       ParameterKey=EnableChatTranscripts,ParameterValue="${ENABLE_CHAT_TRANSCRIPTS}" \
-      ParameterKey=EnableDataStreaming,ParameterValue="${ENABLE_DATA_STREAMING}" >/dev/null
+      ParameterKey=EnableDataStreaming,ParameterValue="${ENABLE_DATA_STREAMING}" \
+      ParameterKey=TransferDest1Name,ParameterValue="${TRANSFER_DEST1_NAME}" \
+      ParameterKey=TransferDest2Name,ParameterValue="${TRANSFER_DEST2_NAME}" \
+      ParameterKey=TransferDest3Name,ParameterValue="${TRANSFER_DEST3_NAME}" >/dev/null
 
   info "Waiting for changeset to be created..."
   ${AWS} cloudformation wait change-set-create-complete \
@@ -177,6 +190,9 @@ ${AWS} cloudformation deploy \
     EnableCallRecordings="${ENABLE_CALL_RECORDINGS}" \
     EnableChatTranscripts="${ENABLE_CHAT_TRANSCRIPTS}" \
     EnableDataStreaming="${ENABLE_DATA_STREAMING}" \
+    TransferDest1Name="${TRANSFER_DEST1_NAME}" \
+    TransferDest2Name="${TRANSFER_DEST2_NAME}" \
+    TransferDest3Name="${TRANSFER_DEST3_NAME}" \
   >/dev/null 2>&1 &
 DEPLOY_PID=$!
 

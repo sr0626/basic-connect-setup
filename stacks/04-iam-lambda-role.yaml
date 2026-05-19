@@ -6,6 +6,15 @@ Parameters:
     Type: String
   InstanceAlias:
     Type: String
+  SEENTableArn:
+    Type: String
+    Description: ARN of the SEEN validation DynamoDB table
+  SubstationTableArn:
+    Type: String
+    Description: ARN of the Substation validation DynamoDB table
+  CheckInTableArn:
+    Type: String
+    Description: ARN of the check-in/check-out Global DynamoDB table
 
 Resources:
 
@@ -22,6 +31,35 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SEENDynamoDBAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Read-only on the two validation tables (existence checks only)
+              - Sid: SEENValidationRead
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !Ref SEENTableArn
+
+              - Sid: SubstationValidationRead
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !Ref SubstationTableArn
+
+              # Full CRUD on the check-in/check-out global table
+              - Sid: CheckInRecordsReadWrite
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource:
+                  - !Ref CheckInTableArn
+                  - !Sub "${CheckInTableArn}/index/*"
       Tags:
         - Key: ConnectInstance
           Value: !Ref InstanceAlias

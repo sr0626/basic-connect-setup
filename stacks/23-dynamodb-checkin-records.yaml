@@ -1,0 +1,58 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 23 — DynamoDB Global Table for SEEN check-in / check-out records (ACGR-wide)"
+
+# This is the authoritative check-in/check-out ledger shared across all Connect
+# instances in the ACGR.  It uses AWS::DynamoDB::GlobalTable so that additional
+# replica regions can be added later without recreating the table.
+#
+# Schema
+#   PK  seenId           (String) — 8-digit SEEN identifier
+#   SK  checkinTimestamp (String) — ISO-8601 UTC, set at check-in time
+#
+# Records are NEVER deleted; status is updated from CHECKED_IN → CHECKED_OUT.
+
+Parameters:
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  CheckInRecordsTable:
+    Type: AWS::DynamoDB::GlobalTable
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${InstanceAlias}-checkin-records"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: seenId
+          AttributeType: S
+        - AttributeName: checkinTimestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: seenId
+          KeyType: HASH
+        - AttributeName: checkinTimestamp
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Replicas:
+        - Region: !Ref AWS::Region
+          DeletionProtectionEnabled: false
+          PointInTimeRecoverySpecification:
+            PointInTimeRecoveryEnabled: false
+          Tags:
+            - Key: ConnectInstance
+              Value: !Ref InstanceAlias
+            - Key: Purpose
+              Value: SEEN-CheckIn-Records
+
+Outputs:
+  TableName:
+    Value: !Ref CheckInRecordsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-TableName"
+  TableArn:
+    Value: !GetAtt CheckInRecordsTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-TableArn"

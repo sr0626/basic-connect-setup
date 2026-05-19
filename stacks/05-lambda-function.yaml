@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: "Stack 05 — Lambda function (Python 3.12) + Connect invoke permission"
+Description: "Stack 05 — Lambda function (Python 3.12) — SEEN check-in/check-out business logic"
 
 Parameters:
   LambdaFunctionName:
@@ -8,6 +8,15 @@ Parameters:
     Type: String
   InstanceAlias:
     Type: String
+  SEENTableName:
+    Type: String
+    Description: DynamoDB table name for SEEN ID validation
+  SubstationTableName:
+    Type: String
+    Description: DynamoDB table name for Substation ID validation
+  CheckInTableName:
+    Type: String
+    Description: DynamoDB table name for check-in / check-out records
 
 Resources:
 
@@ -19,50 +28,223 @@ Resources:
       Handler: index.handler
       Role: !Ref LambdaExecutionRoleArn
       Timeout: 8
-      MemorySize: 128
-      Description: "Amazon Connect integration Lambda — add your business logic here"
+      MemorySize: 256
+      Description: "SEEN check-in / check-out handler — invoked from Amazon Connect SEEN-Inbound flow"
+      Environment:
+        Variables:
+          SEEN_TABLE_NAME:       !Ref SEENTableName
+          SUBSTATION_TABLE_NAME: !Ref SubstationTableName
+          CHECKIN_TABLE_NAME:    !Ref CheckInTableName
       Code:
         ZipFile: |
+          """
+          SEEN Connect Lambda
+          ===================
+          Dispatches on ContactData.Attributes.lambdaAction:
+
+            validate-seen-id       → check seenId in SEEN validation table
+            validate-substation-id → check substationId in Substation validation table
+            validate-check-out     → find active CHECKED_IN record for seenId + substationId
+            write-check-in         → persist new CHECKED_IN record to Global Table
+            write-check-out        → update record to CHECKED_OUT (never deletes)
+
+          All handlers return a flat dict of strings; Connect exposes them as
+          $.External.* inside the contact flow.
+          """
+
           import json
           import logging
+          import os
+          from datetime import datetime, timezone
+
+          import boto3
+          from boto3.dynamodb.conditions import Attr, Key
 
           logger = logging.getLogger()
           logger.setLevel(logging.INFO)
 
-          def handler(event, context):
-              """
-              Invoked from Amazon Connect contact flows.
+          _dynamodb = boto3.resource("dynamodb")
 
-              Event shape:
-              {
-                "Details": {
-                  "ContactData": { ... },   # channel, queue, attributes, etc.
-                  "Parameters": { ... }     # key-value pairs from the flow block
-                },
-                "Name": "ContactFlowEvent"
+          SEEN_TABLE       = os.environ["SEEN_TABLE_NAME"]
+          SUBSTATION_TABLE = os.environ["SUBSTATION_TABLE_NAME"]
+          CHECKIN_TABLE    = os.environ["CHECKIN_TABLE_NAME"]
+
+          # ── helpers ────────────────────────────────────────────────────────────
+
+          def _now_iso() -> str:
+              return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+          def _contact_meta(contact_data: dict) -> dict:
+              """Extract reusable audit fields from the Connect ContactData object."""
+              return {
+                  "contactId":  contact_data.get("ContactId", ""),
+                  "channel":    contact_data.get("Channel", "VOICE"),
+                  "instanceId": contact_data.get("InstanceARN", "").split("/")[-1],
+                  "flowName":   "SEEN-Inbound",
               }
 
-              Return a flat dict of strings — Connect maps them as contact attributes.
+          # ── action handlers ────────────────────────────────────────────────────
+
+          def validate_seen_id(attrs: dict) -> dict:
+              seen_id = attrs.get("seenId", "").strip()
+              if not seen_id:
+                  logger.warning("validate_seen_id called with empty seenId")
+                  return {"seenIdValid": "false"}
+              table = _dynamodb.Table(SEEN_TABLE)
+              resp  = table.get_item(Key={"seenId": seen_id})
+              valid = "Item" in resp
+              logger.info("validate_seen_id seenId=%s valid=%s", seen_id, valid)
+              return {"seenIdValid": "true" if valid else "false"}
+
+
+          def validate_substation_id(attrs: dict) -> dict:
+              substation_id = attrs.get("substationId", "").strip()
+              if not substation_id:
+                  logger.warning("validate_substation_id called with empty substationId")
+                  return {"substationIdValid": "false"}
+              table = _dynamodb.Table(SUBSTATION_TABLE)
+              resp  = table.get_item(Key={"substationId": substation_id})
+              valid = "Item" in resp
+              logger.info("validate_substation_id substationId=%s valid=%s", substation_id, valid)
+              return {"substationIdValid": "true" if valid else "false"}
+
+
+          def validate_check_out(attrs: dict) -> dict:
               """
+              Find the most-recent CHECKED_IN record for seenId that also matches
+              substationId. Returns the checkinTimestamp needed by write_check_out.
+              """
+              seen_id       = attrs.get("seenId", "").strip()
+              substation_id = attrs.get("substationId", "").strip()
+
+              if not seen_id or not substation_id:
+                  logger.warning("validate_check_out missing seenId or substationId")
+                  return {"checkoutValidation": "false"}
+
+              table = _dynamodb.Table(CHECKIN_TABLE)
+              resp  = table.query(
+                  KeyConditionExpression=Key("seenId").eq(seen_id),
+                  FilterExpression=(
+                      Attr("status").eq("CHECKED_IN") &
+                      Attr("substationId").eq(substation_id)
+                  ),
+                  ScanIndexForward=False,   # newest first
+                  Limit=5,                  # scan a small window in case of duplicates
+              )
+              items = resp.get("Items", [])
+              if items:
+                  ts = items[0]["checkinTimestamp"]
+                  logger.info("validate_check_out seenId=%s match ts=%s", seen_id, ts)
+                  return {
+                      "checkoutValidation":     "true",
+                      "activeCheckinTimestamp": ts,
+                  }
+              logger.info("validate_check_out seenId=%s substationId=%s no active record",
+                          seen_id, substation_id)
+              return {"checkoutValidation": "false"}
+
+
+          def write_check_in(attrs: dict, meta: dict) -> dict:
+              seen_id       = attrs.get("seenId", "").strip()
+              substation_id = attrs.get("substationId", "").strip()
+              phone_number  = attrs.get("phoneNumber", "").strip()
+              now           = _now_iso()
+
+              item = {
+                  "seenId":           seen_id,
+                  "checkinTimestamp": now,
+                  "substationId":     substation_id,
+                  "phoneNumber":      phone_number,
+                  "checkinContactId": meta["contactId"],
+                  "channel":          meta["channel"],
+                  "instanceId":       meta["instanceId"],
+                  "flowName":         meta["flowName"],
+                  "status":           "CHECKED_IN",
+              }
+              _dynamodb.Table(CHECKIN_TABLE).put_item(Item=item)
+              logger.info("write_check_in seenId=%s ts=%s channel=%s",
+                          seen_id, now, meta["channel"])
+              return {"checkInResult": "success", "checkinTimestamp": now}
+
+
+          def write_check_out(attrs: dict, meta: dict) -> dict:
+              seen_id  = attrs.get("seenId", "").strip()
+              ts       = attrs.get("activeCheckinTimestamp", "").strip()
+              substation_id = attrs.get("substationId", "").strip()
+
+              # If the flow stored the timestamp as an attribute, use it directly.
+              # Otherwise find it (should not normally happen if flow is correct).
+              if not ts:
+                  logger.warning("write_check_out: activeCheckinTimestamp missing, querying")
+                  result = validate_check_out(attrs)
+                  if result.get("checkoutValidation") != "true":
+                      return {"checkOutResult": "no-active-checkin"}
+                  ts = result["activeCheckinTimestamp"]
+
+              now = _now_iso()
+              _dynamodb.Table(CHECKIN_TABLE).update_item(
+                  Key={"seenId": seen_id, "checkinTimestamp": ts},
+                  UpdateExpression=(
+                      "SET #st = :s, "
+                      "checkoutTimestamp = :cot, "
+                      "checkoutContactId = :coid, "
+                      "checkoutChannel = :ch, "
+                      "checkoutInstanceId = :iid, "
+                      "checkoutFlowName = :fn"
+                  ),
+                  ExpressionAttributeNames={"#st": "status"},
+                  ExpressionAttributeValues={
+                      ":s":    "CHECKED_OUT",
+                      ":cot":  now,
+                      ":coid": meta["contactId"],
+                      ":ch":   meta["channel"],
+                      ":iid":  meta["instanceId"],
+                      ":fn":   meta["flowName"],
+                  },
+              )
+              logger.info("write_check_out seenId=%s ts=%s checkoutTs=%s",
+                          seen_id, ts, now)
+              return {"checkOutResult": "success", "checkoutTimestamp": now}
+
+          def normalize_input(attrs: dict) -> dict:
+              """Strip whitespace/newlines from rawInput (chat adds trailing chars)."""
+              raw = attrs.get("rawInput", "").strip()
+              logger.info("normalize_input raw=%r clean=%r", raw, raw)
+              return {"cleanInput": raw}
+
+          # ── main handler ───────────────────────────────────────────────────────
+
+          def handler(event, context):
               logger.info("Connect event: %s", json.dumps(event))
 
               contact_data = event.get("Details", {}).get("ContactData", {})
-              parameters   = event.get("Details", {}).get("Parameters", {})
+              attrs        = contact_data.get("Attributes", {})
+              action       = attrs.get("lambdaAction", "")
+              meta         = _contact_meta(contact_data)
 
-              contact_id = contact_data.get("ContactId", "unknown")
-              channel    = contact_data.get("Channel", "unknown")
+              logger.info("action=%s contactId=%s channel=%s",
+                          action, meta["contactId"], meta["channel"])
 
-              logger.info("ContactId=%s  Channel=%s", contact_id, channel)
-
-              # ── Add your business logic here ──────────────────────────────
-              # Examples: CRM lookup, DynamoDB read, queue-priority override
-              # ─────────────────────────────────────────────────────────────
-
-              return {
-                  "LambdaResult": "Success",
-                  "ContactId": contact_id,
-                  "Channel": channel,
+              dispatch = {
+                  "validate-seen-id":       lambda: validate_seen_id(attrs),
+                  "validate-substation-id": lambda: validate_substation_id(attrs),
+                  "validate-check-out":     lambda: validate_check_out(attrs),
+                  "write-check-in":         lambda: write_check_in(attrs, meta),
+                  "write-check-out":        lambda: write_check_out(attrs, meta),
+                  "normalize-input":        lambda: normalize_input(attrs),
               }
+
+              fn = dispatch.get(action)
+              if fn is None:
+                  logger.error("Unknown lambdaAction: %s", action)
+                  # Return a non-error dict so the flow can take the error branch
+                  return {"lambdaError": "unknown-action", "lambdaAction": action}
+
+              # Any unhandled exception propagates → Connect routes via flow error branch
+              result = fn()
+              logger.info("result: %s", json.dumps(result))
+              return result
+
       Tags:
         - Key: ConnectInstance
           Value: !Ref InstanceAlias

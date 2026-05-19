@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Stack 22 — DynamoDB Substation ID validation table + sample seed data"
+
+Parameters:
+  InstanceAlias:
+    Type: String
+
+Resources:
+
+  SubstationValidationTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${InstanceAlias}-substation-validation"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: substationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: substationId
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+        - Key: Purpose
+          Value: SEEN-Substation-Validation
+
+  SeedRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${InstanceAlias}-substation-seed-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DDBSeed
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:PutItem
+                Resource: !GetAtt SubstationValidationTable.Arn
+
+  SeedFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: SeedRole
+    Properties:
+      FunctionName: !Sub "${InstanceAlias}-substation-seed"
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt SeedRole.Arn
+      Timeout: 30
+      Code:
+        ZipFile: |
+          import json, boto3, urllib.request
+
+          def cfn_response(event, status, reason=""):
+              body = json.dumps({
+                  "Status": status, "Reason": reason,
+                  "PhysicalResourceId": "substation-seed",
+                  "StackId": event["StackId"],
+                  "RequestId": event["RequestId"],
+                  "LogicalResourceId": event["LogicalResourceId"],
+              }).encode()
+              req = urllib.request.Request(
+                  event["ResponseURL"], data=body,
+                  headers={"Content-Type": ""}, method="PUT")
+              urllib.request.urlopen(req)
+
+          def handler(event, context):
+              try:
+                  if event["RequestType"] in ("Create", "Update"):
+                      table = boto3.resource("dynamodb").Table(
+                          event["ResourceProperties"]["TableName"])
+                      seeds = [
+                          {"substationId": "SUB001", "name": "Main Substation", "region": "North", "active": "true"},
+                          {"substationId": "SUB002", "name": "East Substation", "region": "East",  "active": "true"},
+                          {"substationId": "SUB003", "name": "West Substation", "region": "West",  "active": "true"},
+                          {"substationId": "SUB004", "name": "South Substation", "region": "South","active": "true"},
+                          {"substationId": "1001",   "name": "Substation 1001", "region": "A",     "active": "true"},
+                          {"substationId": "2002",   "name": "Substation 2002", "region": "B",     "active": "true"},
+                      ]
+                      with table.batch_writer() as batch:
+                          for item in seeds:
+                              batch.put_item(Item=item)
+                  cfn_response(event, "SUCCESS")
+              except Exception as exc:
+                  cfn_response(event, "FAILED", str(exc))
+
+  SeedTrigger:
+    Type: AWS::CloudFormation::CustomResource
+    DependsOn:
+      - SubstationValidationTable
+      - SeedFunction
+    Properties:
+      ServiceToken: !GetAtt SeedFunction.Arn
+      TableName: !Ref SubstationValidationTable
+
+Outputs:
+  TableName:
+    Value: !Ref SubstationValidationTable
+    Export:
+      Name: !Sub "${AWS::StackName}-TableName"
+  TableArn:
+    Value: !GetAtt SubstationValidationTable.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-TableArn"

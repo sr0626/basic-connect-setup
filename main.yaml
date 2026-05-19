@@ -31,6 +31,21 @@ Parameters:
     Default: 1
     MinValue: 1
 
+  TransferDest1Name:
+    Type: String
+    Default: "Operations"
+    Description: Display name for transfer destination 1 (voice only)
+
+  TransferDest2Name:
+    Type: String
+    Default: "Emergency"
+    Description: Display name for transfer destination 2 (voice only)
+
+  TransferDest3Name:
+    Type: String
+    Default: "Administration"
+    Description: Display name for transfer destination 3 (voice only)
+
   TemplatesBucket:
     Type: String
     Description: S3 bucket where nested templates were uploaded by the deploy script
@@ -110,25 +125,72 @@ Resources:
         - Key: ConnectInstance
           Value: !Ref InstanceAlias
 
+  # 21 ── DynamoDB SEEN ID Validation Table ────────────────────────────────────
+  DynamoDBSEENValidation:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/21-dynamodb-seen-validation.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 22 ── DynamoDB Substation ID Validation Table ───────────────────────────────
+  DynamoDBSubstationValidation:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/22-dynamodb-substation-validation.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
+  # 23 ── DynamoDB Check-In / Check-Out Global Table ───────────────────────────
+  DynamoDBCheckInRecords:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/23-dynamodb-checkin-records.yaml"
+      Parameters:
+        InstanceAlias: !Ref InstanceAlias
+      Tags:
+        - Key: ConnectInstance
+          Value: !Ref InstanceAlias
+
   # 04 ── IAM Role for Lambda ──────────────────────────────────────────────────
   IAMLambdaRole:
     Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - DynamoDBSEENValidation
+      - DynamoDBSubstationValidation
+      - DynamoDBCheckInRecords
     Properties:
       TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/04-iam-lambda-role.yaml"
       Parameters:
         LambdaFunctionName: !Ref LambdaFunctionName
         InstanceAlias: !Ref InstanceAlias
+        SEENTableArn: !GetAtt DynamoDBSEENValidation.Outputs.TableArn
+        SubstationTableArn: !GetAtt DynamoDBSubstationValidation.Outputs.TableArn
+        CheckInTableArn: !GetAtt DynamoDBCheckInRecords.Outputs.TableArn
 
   # 05 ── Lambda Function ──────────────────────────────────────────────────────
   LambdaFunction:
     Type: AWS::CloudFormation::Stack
-    DependsOn: IAMLambdaRole
+    DependsOn:
+      - IAMLambdaRole
+      - DynamoDBSEENValidation
+      - DynamoDBSubstationValidation
+      - DynamoDBCheckInRecords
     Properties:
       TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/05-lambda-function.yaml"
       Parameters:
         LambdaFunctionName: !Ref LambdaFunctionName
         LambdaExecutionRoleArn: !GetAtt IAMLambdaRole.Outputs.RoleArn
         InstanceAlias: !Ref InstanceAlias
+        SEENTableName: !GetAtt DynamoDBSEENValidation.Outputs.TableName
+        SubstationTableName: !GetAtt DynamoDBSubstationValidation.Outputs.TableName
+        CheckInTableName: !GetAtt DynamoDBCheckInRecords.Outputs.TableName
       Tags:
         - Key: ConnectInstance
           Value: !Ref InstanceAlias
@@ -272,6 +334,21 @@ Resources:
         CountryCode: !Ref PhoneNumberCountryCode
         InstanceAlias: !Ref InstanceAlias
 
+  # 20 ── SEEN Inbound Contact Flow ──────────────────────────────────────────
+  SEENInboundFlow:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ConnectLambdaAssociation
+      - ConnectQueue
+    Properties:
+      TemplateURL: !Sub "https://${TemplatesBucket}.s3.${AWS::Region}.amazonaws.com/cft/stacks/20-connect-flow-seen-inbound.yaml"
+      Parameters:
+        ConnectInstanceArn: !GetAtt ConnectInstance.Outputs.InstanceArn
+        LambdaFunctionArn: !GetAtt LambdaFunction.Outputs.FunctionArn
+        TransferDest1Name: !Ref TransferDest1Name
+        TransferDest2Name: !Ref TransferDest2Name
+        TransferDest3Name: !Ref TransferDest3Name
+
   # 18 ── S3 Chat-Transcripts Bucket ──────────────────────────────────────────
   S3ChatTranscripts:
     Type: AWS::CloudFormation::Stack
@@ -365,3 +442,8 @@ Outputs:
     Value: !GetAtt ContactFlowChat.Outputs.ContactFlowArn
     Export:
       Name: !Sub "${AWS::StackName}-InboundChatFlowArn"
+
+  SEENInboundFlowArn:
+    Value: !GetAtt SEENInboundFlow.Outputs.FlowArn
+    Export:
+      Name: !Sub "${AWS::StackName}-SEENInboundFlowArn"

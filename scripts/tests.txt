@@ -1,0 +1,74 @@
+1 — Check stack outputs
+
+
+aws cloudformation describe-stacks \
+  --stack-name connect-basic \
+  --region us-east-1 \
+  --query "Stacks[0].Outputs[*].{Key:OutputKey,Value:OutputValue}" \
+  --output table
+Confirm SEENInboundFlowArn, LambdaFunctionArn, and ConnectConsoleUrl are all present.
+
+2 — Test the Lambda directly
+
+Before testing the flow end-to-end, smoke-test the Lambda with a synthetic Connect event:
+
+
+aws lambda invoke \
+  --function-name connect-integration-lambda \
+  --region us-east-1 \
+  --payload '{"Details":{"ContactData":{"ContactId":"test-001","Channel":"VOICE","InstanceARN":"arn:aws:connect:us-east-1:044336301301:instance/test","Attributes":{"lambdaAction":"validate-seen-id","seenId":"12345678"}}},"Name":"ContactFlowEvent"}' \
+  --cli-binary-format raw-in-base64-out \
+  /tmp/lambda-out.json && cat /tmp/lambda-out.json
+Expected response: {"seenIdValid": "true"}
+
+aws lambda invoke --function-name connect-integration-lambda --region us-east-1 \
+  --payload '{"Details":{"ContactData":{"ContactId":"test-002","Channel":"VOICE","InstanceARN":"arn:aws:connect:us-east-1:044336301301:instance/test","Attributes":{"lambdaAction":"validate-substation-id","substationId":"SUB001"}}},"Name":"ContactFlowEvent"}' \
+  --cli-binary-format raw-in-base64-out /tmp/lambda-out.json && cat /tmp/lambda-out.json
+Expected: {"substationIdValid": "true"}
+
+write-check-in
+
+
+aws lambda invoke --function-name connect-integration-lambda --region us-east-1 \
+  --payload '{"Details":{"ContactData":{"ContactId":"test-003","Channel":"VOICE","InstanceARN":"arn:aws:connect:us-east-1:044336301301:instance/test","Attributes":{"lambdaAction":"write-check-in","seenId":"12345678","substationId":"SUB001","phoneNumber":"5551234567"}}},"Name":"ContactFlowEvent"}' \
+  --cli-binary-format raw-in-base64-out /tmp/lambda-out.json && cat /tmp/lambda-out.json
+Expected: {"checkInResult": "success", "checkinTimestamp": "2026-..."}
+
+validate-check-out (uses the record just written)
+
+
+aws lambda invoke --function-name connect-integration-lambda --region us-east-1 \
+  --payload '{"Details":{"ContactData":{"ContactId":"test-004","Channel":"VOICE","InstanceARN":"arn:aws:connect:us-east-1:044336301301:instance/test","Attributes":{"lambdaAction":"validate-check-out","seenId":"12345678","substationId":"SUB001"}}},"Name":"ContactFlowEvent"}' \
+  --cli-binary-format raw-in-base64-out /tmp/lambda-out.json && cat /tmp/lambda-out.json
+Expected: {"checkoutValidation": "true", "activeCheckinTimestamp": "2026-..."}
+
+write-check-out (copy the timestamp from the previous response)
+
+
+aws lambda invoke --function-name connect-integration-lambda --region us-east-1 \
+  --payload '{"Details":{"ContactData":{"ContactId":"test-005","Channel":"VOICE","InstanceARN":"arn:aws:connect:us-east-1:044336301301:instance/test","Attributes":{"lambdaAction":"write-check-out","seenId":"12345678","substationId":"SUB001","activeCheckinTimestamp":"PASTE_TIMESTAMP_HERE"}}},"Name":"ContactFlowEvent"}' \
+  --cli-binary-format raw-in-base64-out /tmp/lambda-out.json && cat /tmp/lambda-out.json
+Expected: {"checkOutResult": "success", "checkoutTimestamp": "2026-..."}
+
+Once all 5 pass, verify the record in DynamoDB:
+
+
+aws dynamodb scan \
+  --table-name my-basic-connect-checkin-records \
+  --region us-east-1 \
+  --query "Items[*].{seenId:seenId.S,status:status.S,checkin:checkinTimestamp.S,checkout:checkoutTimestamp.S}" \
+  --output table
+You should see one row with status=CHECKED_OUT.
+
+
+3 — Test the contact flow in the Connect console
+
+Open https://my-basic-connect.my.connect.aws
+Go to Routing → Contact flows → SEEN-Inbound — confirm it's there
+Use the Test chat widget (bottom-left of the console) — select the SEEN-Inbound flow and walk through check-in: enter 12345678 as SEEN ID, SUB001 as Substation ID, any 10-digit number as phone
+4 — Associate a phone number (when ready for voice testing)
+
+Either claim a number with CLAIM_PHONE_NUMBER=true in deploy.sh and redeploy, or manually in the console: Channels → Phone numbers → assign the number to the SEEN-Inbound flow.
+
+Start with step 2 — if the Lambda returns the right response, the DynamoDB tables and IAM permissions are all wired correctly.
+
